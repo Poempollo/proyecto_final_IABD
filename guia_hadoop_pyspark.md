@@ -1,117 +1,97 @@
-# 🚀 Preparación del Proyecto: Detección de Fraudes (Hadoop + PySpark)
+# � Guía de Proyecto: Fraudes con Hadoop y PySpark (Versión Docker)
 
-## 1. Objetivo del Flujo de Datos
-El objetivo es simular un entorno de Big Data real donde los datos crudos residen en un sistema de archivos distribuido (Hadoop HDFS), los extraemos y procesamos con Spark, y finalmente los convertimos a Pandas para el modelado de IA.
+Esta guía detalla paso a paso cómo desplegar un entorno de Big Data utilizando contenedores Docker. El objetivo es simular una arquitectura empresarial donde los datos residen en un clúster Hadoop distribuido, separando el almacenamiento del procesamiento.
 
-## 2. Levantar una instancia de Hadoop (Pre-requisito)
-Si no tenéis un servidor de Hadoop en la universidad, la forma más rápida de tener uno en tu máquina local o servidor es usando **Docker**.
+Utilizaremos **Docker** para levantar un contenedor que actúe como nuestro nodo de Hadoop (HDFS). Desde nuestro entorno local (donde ejecutamos Python/Jupyter), nos conectaremos a este contenedor para extraer y procesar los datos con **PySpark**. Esta arquitectura permite trabajar con Big Data de forma aislada y replicable, sin "ensuciar" el sistema operativo anfitrión.
 
-### Paso A: Ejecutar Hadoop con Docker
-Ejecuta esto en tu terminal (PowerShell o CMD) teniendo Docker instalado:
+## 1. Despliegue de Infraestructura (Docker)
+
+El primer paso es levantar el servicio de Hadoop. Usaremos una imagen preconfigurada que incluye todo lo necesario.
+
+### Paso A: Ejecutar el Contenedor
+Abre tu terminal (PowerShell o CMD) y ejecuta el siguiente comando. Esto descargará la imagen y arrancará el servidor exponiendo los puertos necesarios (9870 para la UI web, 9000 para operaciones de archivos HDFS).
 
 ```bash
-# Descargar y correr una imagen simple de Hadoop (ejemplo: harisekhon/hadoop)
+# Ejecutar Hadoop en segundo plano (-d) llamando al contenedor 'hadoop-instancia'
 docker run -d --name hadoop-instancia -p 8088:8088 -p 9870:9870 -p 9000:9000 harisekhon/hadoop
 ```
 
-### Paso B: Subir el CSV a Hadoop
-Una vez el contenedor esté corriendo, copia tu archivo de fraudes (ej. `fraudes.csv`) dentro del sistema de archivos de Hadoop (HDFS).
+### Paso B: Ingesta de Datos (Carga en HDFS)
+Ahora debemos mover nuestro dataset (`fraudes.csv`) desde tu PC al sistema de archivos distribuido del contenedor.
 
 ```bash
-# 1. Copiar el archivo local al contenedor
+# 1. Copiar el archivo desde tu PC al contenedor
+# Reemplaza 'ruta/local/fraudes.csv' con la ubicación real de tu archivo
 docker cp ruta/local/fraudes.csv hadoop-instancia:/tmp/fraudes.csv
 
-# 2. Entrar al contenedor
+# 2. Conectarse a la terminal del contenedor
 docker exec -it hadoop-instancia bash
 
-# 3. Mover el archivo al sistema HDFS (dentro del contenedor)
-# Crear carpeta en HDFS
+# 3. Crear el directorio en HDFS donde vivirán los datos
 hdfs dfs -mkdir -p /user/datos/proyecto
-# Subir archivo
+
+# 4. Mover el archivo de la carpeta temporal Linux al sistema HDFS
 hdfs dfs -put /tmp/fraudes.csv /user/datos/proyecto/
-# Verificar que está ahí
+
+# 5. Confirmar que el archivo existe en HDFS
 hdfs dfs -ls /user/datos/proyecto/
+exit
 ```
 
 ---
 
-## 3. Código para el Cuaderno (Google Colab / Jupyter)
+## 2. Procesamiento con PySpark (Jupyter Notebook)
 
-Este código configura el entorno, conecta con Hadoop (o simula la carga si no hay conexión directa) y transforma los datos a Pandas.
+A continuación, crearemos el script de Python para leer estos datos. Este código debe ejecutarse en tu entorno local (donde tengas Jupyter y PySpark instalados).
 
-### 📌 Bloque 1: Instalación de Dependencias (Solo necesario en Colab)
-```python
-# Instalar Java (necesario para Spark) y PySpark
-!apt-get install openjdk-8-jdk-headless -qq > /dev/null
-!pip install -q pyspark
-```
-
-### 📌 Bloque 2: Iniciar Sesión de Spark
-Configuramos la sesión para que sepa leer archivos.
+### 📌 Bloque 1: Configuración de la Sesión
+Iniciamos Spark indicándole dónde encontrar el driver de Hadoop si es necesario.
 
 ```python
 import os
 from pyspark.sql import SparkSession
 
-# Configurar variable de entorno para Java
-# (Ajustar ruta si es entorno local, en Colab suele ser esta)
-os.environ["JAVA_HOME"] = "/usr/lib/jvm/java-8-openjdk-amd64"
-
 # Crear sesión de Spark
+# 'local[*]' usa todos los núcleos de tu CPU para procesar
 spark = SparkSession.builder \
-    .appName("DeteccionFraudes_CargaDatos") \
+    .appName("DeteccionFraudes_Docker") \
     .master("local[*]") \
     .getOrCreate()
 
 print("✅ Sesión de Spark iniciada correctamente.")
 ```
 
-### 📌 Bloque 3: Leer datos desde Hadoop (HDFS)
-Aquí es donde conectamos con la instancia de Hadoop que levantamos.
+### 📌 Bloque 2: Lectura desde HDFS (Docker)
+Conectamos directamente al puerto `9000` del contenedor (localhost).
 
-> **Nota:** Si estás en Colab y tu Hadoop está en tu PC local, necesitarás exponer tu IP pública o usar herramientas como `ngrok`. Si es un proyecto académico simple y se complica la red, a veces es válido cargar el CSV en el entorno local de Colab y decir que Spark lo lee "como si fuera" un sistema distribuido.
-
-**Opción A: Leyendo desde HDFS Real (Ruta hdfs://)**
 ```python
-# La ruta depende de la IP de tu contenedor/servidor Hadoop
-# Puerto 9000 es el estándar para HDFS
-ruta_hdfs = "hdfs://<IP_DE_TU_SERVIDOR>:9000/user/datos/proyecto/fraudes.csv"
+# Ruta HDFS apuntando a localhost, ya que expusimos el puerto 9000 en docker run
+ruta_hdfs = "hdfs://localhost:9000/user/datos/proyecto/fraudes.csv"
 
 try:
+    # Leemos el CSV inferyendo tipos de datos y usando la primera fila como cabecera
     df_spark = spark.read.csv(ruta_hdfs, header=True, inferSchema=True)
-    print("✅ Datos cargados desde HDFS.")
-    df_spark.show(5) # Mostrar primeras 5 filas
+    
+    print("✅ Datos cargados exitosamente desde Docker HDFS.")
+    print(f"Total de registros: {df_spark.count()}")
+    df_spark.show(5)
+    
 except Exception as e:
-    print("⚠️ Error conectando a HDFS. Asegúrate de que el servidor está accesible.")
-    print(e)
+    print("⚠️ Error conectando a HDFS.")
+    print("Asegúrate de que el contenedor Docker esté corriendo y el puerto 9000 expuesto.")
+    print(str(e))
 ```
 
-**Opción B: Simulación Local (Si no hay conexión de red a Hadoop)**
-```python
-# Subimos el archivo a Colab y lo leemos con Spark localmente
-df_spark = spark.read.csv("fraudes.csv", header=True, inferSchema=True)
-df_spark.show(5)
-```
-
-### 📌 Bloque 4: Conversión a Pandas
-Una vez tengas los datos en `df_spark` y hayas hecho limpiezas iniciales (opcional), lo pasamos a Pandas para trabajar el modelo de IA.
+### 📌 Bloque 3: Transformación a Pandas para IA
+Una vez filtrados o agregados los datos con la potencia de Spark, convertimos el resultado a Pandas para entrenar modelos.
 
 ```python
 import pandas as pd
 
-# Convertir DataFrame de Spark a Pandas
-# CUIDADO: Solo haz esto si el dataset filtrado cabe en la memoria RAM
+# Convertir a Pandas (solo si los datos caben en memoria RAM)
 df_pandas = df_spark.toPandas()
 
-print(f"✅ Conversión completada. Dimensiones en Pandas: {df_pandas.shape}")
-
-# Visualizar primeras filas estilo Pandas
+print(f"✅ DataFrame de Pandas creado. Dimensiones: {df_pandas.shape}")
 display(df_pandas.head())
 ```
 
----
-
-## 4. Siguientes Pasos (Sugerencia)
-1.  **Análisis Exploratorio (EDA):** Usa `df_pandas.describe()`, `df_pandas.info()` y haz gráficos con `matplotlib` o `seaborn` para ver la distribución de los fraudes.
-2.  **Ingeniería de Características:** Identifica columnas relevantes para predecir fraude.
-3.  **Modelado:** Usa `scikit-learn` (Random Forest, Regresión Logística, etc.) con los datos en formato Pandas.
